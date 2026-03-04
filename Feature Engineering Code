@@ -1,0 +1,218 @@
+import pandas as pd
+import numpy as np 
+from sklearn.feature_extraction.text import TfidfVectorizer, CountVectorizer 
+
+
+# Row Original Features : ['warehouse', 'date', 'orders', 'holiday_name', 'holiday', 'shutdown','mini_shutdown', 'shops_closed', 'winter_school_holidays','school_holidays', 'blackout', 'mov_change', 'frankfurt_shutdown','precipitation', 'snow', 'user_activity_1', 'user_activity_2', 'id']
+
+
+
+df = pd.concat([train_df,test_df],axis=0).reset_index(drop=True)
+df['holiday_name']=df['holiday_name'].replace(np.nan,'none')
+df['holiday_name']=df['holiday_name'].apply(lambda x:x.lower())
+
+vectorizer = TfidfVectorizer(
+            tokenizer=lambda x: x,
+            preprocessor=lambda x: x,
+            token_pattern=None,
+            strip_accents='unicode',
+            analyzer = 'word',
+            ngram_range=(1,4),
+            sublinear_tf=True,max_features=150
+)
+#
+X = vectorizer.fit_transform(df['holiday_name'])
+X = X.toarray()
+tfidf_df = pd.DataFrame(X, columns=[f'feature_{i}' for i in range(X.shape[1])])
+
+vectorizer_cnt = CountVectorizer(
+            tokenizer= lambda x: x,
+            preprocessor=lambda x: x,
+            token_pattern=None,
+            strip_accents='unicode',
+            analyzer = 'word',
+            ngram_range=(1,4),
+            max_features=150
+)
+train_tfid = vectorizer_cnt.fit_transform([i for i in df['holiday_name']])
+train_tfid  = train_tfid.toarray()
+cnt_df = pd.DataFrame(train_tfid, columns=[f'tfid_cnt_{i}' for i in range(train_tfid.shape[1])])
+df = pd.concat([df.reset_index(drop=True),tfidf_df,cnt_df],axis=1)
+train_df,test_df = df[~df['orders'].isna()].reset_index(drop=True),df[df['orders'].isna()].reset_index(drop=True)
+
+
+
+
+holiday_words=['none', 'christmas', 'eve', '2nd', 'day', 'new', 'years', 'international', 'womens', 'good', 'friday', 'easter', 'monday', 'labour', 'den', 'osvobozeni', 'cyrila', 'a', 'metodej', 'jan', 'hus', 'ceske', 'statnosti', 'vzniku', 'samostatneho', 'ceskoslovenskeho', 'statu', 'boje', 'za', 'svobodu', 'demokracii', 'peace', 'festival', 'in', 'augsburg', 'reformation', 'memorial', 'of', 'the', 'republic', 'for', 'victims', 'communist', 'dictatorships', 'holocaust', 'national', 'defense', 'unity', 'independent', 'hungary', 'martyrs', 'arad', '1848', 'revolution', '(extra', 'holiday)', 'all', "saints'", 'holiday','weekend']
+def feature_engineer(df):
+    print("warehouse feature")
+    for u in ['Prague_1', 'Brno_1', 'Prague_2', 'Prague_3', 'Munich_1',
+       'Frankfurt_1', 'Budapest_1']:
+        df[f'warehouse_{u}']=(df['warehouse']==u).astype(int)
+        
+    print("date feature")
+    df['date']=pd.to_datetime(df['date'])
+    df['year']=df['date'].dt.year
+    df['month']=df['date'].dt.month 
+    df['day']=df['date'].dt.day 
+    df['dayofweek']=df['date'].dt.dayofweek
+    df['dayofyear']=df['date'].dt.dayofyear 
+    for m in range(1,13):
+        df[f'month_{m}']=(df['month']==m)
+    for d in range(7):
+        df[f'dayofweek_{d}']=(df['dayofweek']==d)
+    df['week'] = df['date'].dt.isocalendar().week
+    df['sin_month']=np.sin(2*np.pi*df['month']/12)
+    df['cos_month']=np.cos(2*np.pi*df['month']/12)
+    df['sin_day']=np.sin(2*np.pi*df['day']/30)
+    df['cos_day']=np.cos(2*np.pi*df['day']/30)
+    df['sin_dayofweek']=np.sin(2*np.pi*df['dayofweek']/7)
+    df['cos_dayofweek']=np.cos(2*np.pi*df['dayofweek']/7)
+    df['sin_dayofyear']=np.sin(2*np.pi*df['dayofyear']/365)
+    df['cos_dayofyear']=np.cos(2*np.pi*df['dayofyear']/365) 
+    
+     
+    
+
+    print("holiday_name_feature") 
+
+    df.loc[(df['dayofweek'].isin([5, 6]))&(df['holiday_name']=='none'), 'holiday_name'] = 'weekend'
+    
+    
+    holiday_date=df[df['holiday_name']!='none']['date'].values
+    dayofweek=df['dayofweek'].values
+    date=df['date'].values
+    next_holiday_day=[]
+    last_holiday_day=[]
+    for i in range(len(date)):
+        next_holiday=int(abs(5.5-dayofweek[i]))
+        last_holiday=(dayofweek[i]+1)%7%6
+        for j in range(next_holiday):
+           
+            if (date[i]+pd.Timedelta(days=j) in holiday_date):
+                next_holiday=j
+                break
+        next_holiday_day.append(next_holiday)
+        for j in range(last_holiday):
+           
+            if (date[i]-pd.Timedelta(days=j) in holiday_date):
+                last_holiday=j
+                break
+        last_holiday_day.append(last_holiday)
+    
+    df['next_holiday_day']=next_holiday_day
+    #one-hot-encoder
+    for day in [0,1,2,3,4,5]:
+        df[f"next_holiday_day_{day}"]=(df['next_holiday_day']==day)
+   
+    df['last_holiday_day']=last_holiday_day
+    #one-hot-encoder
+    for day in [0,1,2,3,4,5]:
+        df[f"last_holiday_day_{day}"]=(df['last_holiday_day']==day)
+    
+    holiday_daycount=[]
+    for i in range(len(date)):
+        left=0
+        right=0
+        for j in range(10):
+            
+            if date[i]-pd.Timedelta(days=j) in holiday_date:
+                left=-j
+            else:
+                break
+        for j in range(10):
+            
+            if date[i]+pd.Timedelta(days=j) in holiday_date:
+                right=j
+            else:
+                break
+        holiday_daycount.append(right-left)
+    df['holiday_daycount']=holiday_daycount
+    #one-hot-encoder
+    for day in [0,1,2,3]: 
+        df[f"holiday_daycount_{day}"]=(df['holiday_daycount']==day)
+
+
+
+    holiday_count={'none': 5253, 'weekend': 1869, 'international womens day': 26,
+                   'christmas eve': 23, '2nd christmas day': 16, 'new years day': 16,
+                   'cyrila a metodej': 12, 'den boje za svobodu a demokracii': 12,
+                   'den ceske statnosti': 12, 'jan hus': 12,
+                   'den vzniku samostatneho ceskoslovenskeho statu': 12, 'den osvobozeni': 12,
+                   'labour day': 12, 'easter monday': 12, 'good friday': 12,
+                   'memorial day of the republic': 4, 
+                   'memorial day for the victims of the communist dictatorships': 4, 
+                   'memorial day for the victims of the holocaust': 3, 'national defense day': 3,
+                   'day of national unity': 3, 'independent hungary day': 3, 
+                   'memorial day for the martyrs of arad': 3, 'peace festival in augsburg': 2,
+                   'reformation day': 2, '1848 revolution memorial day (extra holiday)': 1,
+                   "all saints' day holiday": 1}
+    for key,value in holiday_count.items():
+        df[f'holiday_name_{key}']=(df['holiday_name']==key)
+    #word is in holiday
+    for word in holiday_words:
+        df[f"holiday_name_word{word}"]=df['holiday_name'].apply(lambda x: int(word in x))   
+    holiday_name=df['holiday_name'].values
+    holiday_index=[]
+    keys=list(holiday_count.keys())
+    for i in range(len(holiday_name)):
+        for j in range(len(keys)):
+            if holiday_name[i]==keys[j]:
+                holiday_index.append(j)
+    df['holiday_name']=holiday_index
+    
+    cols=['holiday','shops_closed','winter_school_holidays','school_holidays']
+    for i in range(len(cols)):
+        for j in range(i+1,len(cols)):
+            df[f"{cols[i]}+{cols[j]}"]=df[cols[i]]+df[cols[j]]
+            df[f"{cols[i]}-{cols[j]}"]=df[cols[i]]-df[cols[j]]
+            df[f"{cols[i]}*{cols[j]}"]=df[cols[i]]*df[cols[j]]
+            df[f"{cols[i]}/{cols[j]}"]=df[cols[i]]/df[cols[j]]
+    
+    for col in cols:
+        for gap in [3,7]:
+            df[f'{gap}_{col}'] = df[col].shift(-gap).rolling(window=gap, min_periods=1).sum().shift(1).fillna(0)
+    
+    
+    df['group']=(df['year']-2020)*48+df['month']*4+df['day']//7
+    df['week_before'] = df['holiday'].shift(-7).rolling(window=7, min_periods=1).sum().shift(1).fillna(0).apply(lambda x: 1 if x > 0 else 0)
+    df['before_close'] = df['shops_closed'].shift(-1).rolling(window=7, min_periods=1).sum().shift(1).fillna(0).apply(lambda x: 1 if x > 0 else 0)
+    
+    df.drop(['warehouse','id','holiday_name'],axis=1,inplace=True)
+    print("-"*30)
+    return df
+train_feats=feature_engineer(train_df)
+test_feats=feature_engineer(test_df)
+
+train_feats.drop(['blackout','shutdown','mini_shutdown','frankfurt_shutdown'],axis=1,inplace=True)
+test_feats.drop(['blackout','shutdown','mini_shutdown','frankfurt_shutdown'],axis=1,inplace=True)
+
+useless_cols=['holiday_name_labour Day', 'holiday_name_national defense day', 'holiday_name_independent hungary day', 'holiday_name_1848 revolution memorial day (extra holiday)', "holiday_name_all saints' day holiday", 'holiday_name_memorial day of the republic', 'holiday_name_memorial day for the victims of the communist dictatorships', 'holiday_name_memorial day for the victims of the holocaust', 'holiday_name_memorial day for the martyrs of arad', 'holiday_name_peace festival in augsburg', 'holiday_name_reformation day','holiday_name_cyrila a metodej', 'holiday_name_day of national unity','month_1', 'holiday_name_den vzniku samostatneho ceskoslovenskeho statu','holiday_name_2nd christmas day','holiday_name_den boje za svobodu a demokracii', 'holiday_name_labour day', 'holiday_name_wordfriday', 'holiday_name_wordlabour', 'holiday_name_wordstatu', 'holiday_name_wordboje', 'holiday_name_wordza', 'holiday_name_wordsvobodu', 'holiday_name_worddemokracii', 'holiday_name_wordpeace', 'holiday_name_wordfestival', 'holiday_name_wordaugsburg', 'holiday_name_wordreformation', 'holiday_name_wordrepublic', 'holiday_name_wordfor', 'holiday_name_wordvictims', 'holiday_name_wordcommunist', 'holiday_name_worddictatorships', 'holiday_name_wordholocaust', 'holiday_name_worddefense', 'holiday_name_wordmartyrs', 'holiday_name_wordarad', 'holiday_name_word1848', 'holiday_name_wordrevolution', 'holiday_name_word(extra', 'holiday_name_wordholiday)', 'holiday_name_wordall', "holiday_name_wordsaints'", 'holiday_name_wordeaster', 'holiday_name_wordmonday', 'holiday_name_wordwomens', 'holiday_name_wordstatnosti', 'holiday_name_wordthe', 'holiday_name_wordceskoslovenskeho', 'holiday_name_wordhungary', 'holiday_name_wordholiday', 'holiday_name_wordgood', 'holiday_name_wordunity', 'holiday_name_wordmetodej', 'holiday_name_wordsamostatneho', 'holiday_name_wordinternational', 'holiday_name_wordin', 'holiday_name_wordindependent', 'holiday_name_wordof']
+choose_cols=[col for col in test_feats.drop(['group'],axis=1).columns if col not in useless_cols]
+print(f"len(choose_cols):{len(choose_cols)},choose_cols:{choose_cols}")
+for col in ['snow','precipitation','mov_change','user_activity_1','user_activity_2']: 
+    
+    if col in ['snow','precipitation']:
+        warehouse_cols=[f'warehouse_{u}' for u in ['Prague_1', 'Brno_1', 'Prague_2', 
+                                                   'Prague_3', 'Munich_1','Frankfurt_1', 'Budapest_1']]
+        print(f"mean_{col}")
+        tmp=train_feats.groupby(warehouse_cols+['month'])[col].mean().reset_index().rename(columns={col:f"mean_{col}"})
+        train_feats=train_feats.merge(tmp,on=warehouse_cols+['month'],how='left')
+        test_feats=test_feats.merge(tmp,on=warehouse_cols+['month'],how='left')
+        
+
+
+
+    else:
+        warehouse_cols=[f'warehouse_{u}' for u in ['Prague_1', 'Brno_1', 'Prague_2', 
+                                                   'Prague_3', 'Munich_1','Frankfurt_1', 'Budapest_1']]
+        print(f"mean_{col}")
+        tmp=train_feats.groupby(warehouse_cols+['dayofweek'])[col].mean().reset_index().rename(columns={col:f"mean_{col}"})
+        train_feats=train_feats.merge(tmp,on=warehouse_cols+['dayofweek'],how='left')
+        test_feats=test_feats.merge(tmp,on=warehouse_cols+['dayofweek'],how='left')
+        
+        
+        
+    train_feats.drop([col],axis=1,inplace=True)
+    test_feats.drop([col],axis=1,inplace=True)
+train_feats.head()
